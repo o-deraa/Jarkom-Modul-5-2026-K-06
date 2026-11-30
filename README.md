@@ -2642,7 +2642,7 @@ ls -l /root/gendo.sh
 sh -n /root/gendo.sh && echo "Script syntax: OK"
 ```
 
-![alt text](image-2.png)
+![alt text](assets/image-280.png)
 
 ##### 5.5.3 - Analisis Mekanisme Script
 
@@ -10570,3 +10570,147 @@ NC exit code: 0
 ```
 
 Keberhasilan pengujian tersebut membuktikan bahwa ketiga node kembali berfungsi sesuai konfigurasi sebelumnya.
+
+### REVISI
+
+#### Armisael Error
+
+##### Identifikasi Permasalahan
+
+Armisael tidak dapat berkomunikasi dengan gateway maupun perangkat lainnya, meskipun konfigurasi IP address, subnet mask, default gateway, dan status interface telah sesuai.
+
+Pengujian ping menuju gateway menghasilkan pesan `Destination Host Unreachable` yang berasal dari Armisael sendiri. Pemeriksaan neighbor table juga menunjukkan status `FAILED`.
+
+##### Analisis Penyebab
+
+Pemeriksaan dilakukan menggunakan packet capture pada interface eth0 Armisael dan eth1 Shigeru.
+
+Hasil pemeriksaan menunjukkan bahwa Armisael berhasil mengirimkan ARP Request, tetapi paket tersebut tidak terdeteksi pada interface Shigeru dan tidak terdapat ARP Reply yang diterima oleh Armisael.
+
+Selain itu, statistik interface Armisael menunjukkan 34 paket terkirim (TX), tetapi tidak terdapat paket yang diterima (RX).
+
+Pengujian dari Zeruel menuju Shigeru berhasil dengan 0% packet loss. Hal ini menunjukkan bahwa gateway dan jalur komunikasi Zeruel melalui Switch-Monolith masih berfungsi.
+
+Berdasarkan hasil tersebut, gangguan diidentifikasi sebagai kegagalan komunikasi Layer 2 pada koneksi virtual antara Armisael dan Switch-Monolith. Kegagalan tersebut menyebabkan proses resolusi ARP tidak berhasil sehingga paket IPv4 tidak dapat dikirimkan menuju gateway.
+
+Gangguan diduga berkaitan dengan kondisi koneksi virtual setelah proses isolasi Armisael pada soal 19. Namun, penyebab internal spesifik pada link GNS3 tidak dapat dipastikan.
+
+##### Langkah Perbaikan
+
+Perbaikan dilakukan tanpa mengubah konfigurasi IP address, routing, maupun firewall.
+
+Link virtual antara Armisael dan Switch-Monolith dihapus, kemudian dibuat kembali menggunakan interface dan port switch yang sesuai.
+
+Tindakan tersebut membangun ulang koneksi virtual sehingga penerusan frame Ethernet dapat kembali berlangsung.
+
+##### Hasil Pengujian
+
+Setelah perbaikan, Armisael berhasil memperoleh MAC address gateway dan neighbor table berubah menjadi `REACHABLE`.
+
+| Parameter | Sebelum Perbaikan | Setelah Perbaikan |
+|---|---|---|
+| ARP Neighbor | FAILED | REACHABLE |
+| Ping gateway | 100% packet loss | 0% packet loss |
+| Paket ping diterima | 0/3 | 3/3 |
+| RX Packets | 0 | 4 |
+
+Pengujian lanjutan menuju Zeruel, Lilith, dan SEELE juga berhasil.
+
+![alt text](assets/image-278.png)
+
+#### Kesimpulan
+
+Gangguan konektivitas Armisael disebabkan oleh kegagalan penerusan frame pada jalur Layer 2 antara Armisael dan Switch-Monolith, yang mengakibatkan kegagalan resolusi ARP.
+
+Pemasangan ulang link virtual berhasil memulihkan konektivitas tanpa memerlukan perubahan konfigurasi IP, routing, maupun firewall.
+
+### Perbaikan Soal karena Armisael
+
+> Saat demo, beberapa soal mengalami kendala karena Armisael tidak bisa digunakan.
+
+#### Soal 3
+
+Pada soal 3, Armisael harus dapat melakukan ping menuju Lilith, Sachiel, dan Comm-Net sebagai pembuktian keberhasilan static routing antar-subnet.
+
+Saat demonstrasi, pengujian tersebut terkendala karena Armisael mengalami kegagalan resolusi ARP terhadap gateway Shigeru, sehingga paket tidak dapat diteruskan menuju jaringan lain.
+
+Setelah link virtual Armisael diperbaiki, dilakukan pengujian ulang pada Armisael:
+
+```bash
+ping -c 3 -W 2 192.214.4.74
+ping -c 3 -W 2 192.214.3.130
+ping -c 3 -W 2 192.214.2.2
+```
+
+![alt text](assets/image-279.png)
+
+#### Soal 4
+
+Pada soal 4, Armisael digunakan sebagai salah satu perangkat penguji akses internet dan resolusi DNS melalui NAT MASQUERADE pada Gendou.
+
+Saat demonstrasi, Armisael tidak dapat mengakses internet karena paket tidak dapat mencapai gateway Shigeru. Akibatnya, paket juga tidak dapat mencapai Gendou untuk menjalani proses NAT.
+
+Setelah konektivitas Armisael dipulihkan, dilakukan pengujian ulang pada Armisael:
+
+![alt text](assets/image-280.png)
+
+Selanjutnya, dilakukan pemeriksaan rule dan counter NAT pada Gendou:
+
+```bash
+nft list chain ip nat postrouting
+```
+
+![alt text](assets/image-281.png)
+
+Keberhasilan pengujian menunjukkan bahwa konfigurasi NAT MASQUERADE dan DNS tetap berfungsi. Gangguan sebelumnya bukan disebabkan oleh kesalahan konfigurasi NAT, melainkan karena paket dari Armisael tidak dapat mencapai gateway.
+
+#### Soal 5
+
+Pada soal 5, Armisael digunakan untuk membuktikan bahwa perangkat internal tetap dapat mengakses internet meskipun firewall Gendou menggunakan default policy INPUT dan FORWARD DROP.
+
+Saat demonstrasi, pengujian tersebut terkendala karena Armisael mengalami gangguan komunikasi Layer 2. Paket tidak dapat mencapai Gendou sehingga tidak dapat diproses oleh firewall maupun NAT.
+
+Setelah konektivitas Armisael diperbaiki, dilakukan pengujian ulang pada Armisael:
+
+```bash
+ping -c 4 -W 2 8.8.8.8
+```
+
+![alt text](assets/image-282.png)
+
+Kemudian, dilakukan pemeriksaan konfigurasi dan counter firewall pada Gendou:
+
+```bash
+iptables -S
+iptables -L FORWARD -n -v
+```
+
+![alt text](assets/image-283.png)
+
+Keberhasilan pengujian membuktikan bahwa stateful firewall Gendou tetap mengizinkan koneksi dari jaringan internal menuju internet beserta paket balasannya, tanpa perlu mengubah default policy INPUT dan FORWARD DROP.
+
+#### Soal 9
+
+Pada soal 9, konfigurasi routing Shigeru telah diperbaiki setelah mengalami sabotase. Salah satu pembuktian yang diperlukan adalah keberhasilan ping dari Lilith menuju Armisael.
+
+Namun, saat demonstrasi, Armisael mengalami gangguan konektivitas Layer 2 sehingga pengujian tidak dapat dilakukan dengan normal.
+
+Setelah link virtual diperbaiki, dilakukan pemeriksaan routing pada Shigeru:
+
+```bash
+ip route
+ip rule
+sysctl net.ipv4.ip_forward
+```
+
+![alt text](assets/image-284.png)
+
+Kemudian, dilakukan pengujian dari Armisael menuju Lilith:
+
+```bash
+ping -c 4 -W 2 192.214.4.74
+```
+
+![alt text](assets/image-285.png)
+
+Ping berhasil dilakukan.
